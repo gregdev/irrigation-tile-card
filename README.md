@@ -1,0 +1,190 @@
+# Irrigation Tile Card
+
+A single-tile Lovelace card for an **ESPHome `sprinkler` controller** — running zone,
+countdown, queue and per-zone durations in one card.
+
+<p align="center">
+  <img src="docs/preview-dark.png" alt="Irrigation Tile Card" width="380">
+</p>
+
+## Why this exists
+
+The ESPHome `sprinkler` component deliberately exposes only primitives to Home Assistant: a
+switch, an enable switch and a run-duration number per valve, plus the controller switches. It
+does **not** expose "current zone", "time remaining" or "queue" as entities — so a stock
+`entities` or `glance` card can't show what's actually running.
+
+This card derives all three, using exactly the rules the firmware uses.
+
+| Value | Derivation |
+| --- | --- |
+| Running zone | whichever valve switch is currently `on` |
+| Time left | `run_duration × multiplier − (now − valve.last_changed)` |
+| Queue | enabled valves **after** the running one, in configuration order |
+| Queue only exists when | `auto-advance` is `on` — turning a single valve on switches auto-advance **off** in firmware, which is exactly how a single-zone run is distinguished from a full cycle |
+| Cycle order | the order of `zones:` in the card config — match your ESPHome `valves:` list |
+| `reverse` | flips that order, like the firmware does |
+
+## Features
+
+- **Running zone** with a draining countdown ring and an "ends at HH:MM" estimate
+- **Time left** for the current zone *and* for the remainder of the cycle
+- **The queue** — `done` / `running` / `next` / `2nd` / `3rd` / `skipped` states, in cycle order
+- **Per-zone durations**, tappable to open Home Assistant's own duration editor
+- **Mode switches** — auto-advance, reverse, queue — plus the multiplier and repeat values
+- **Skip** to end the current zone early and jump to the next one *(optional, see below)*
+- Respects HA theming, dark and light, down to 300 px wide
+- No CDN — Lit is bundled in, so it works fully offline
+
+## Install
+
+### HACS (recommended)
+
+1. Open **HACS → Frontend**
+2. Click the **⋮** menu → **Custom repositories**
+3. Paste `https://github.com/gregdev/irrigation-tile-card` and pick **Dashboard** as the category
+4. Find **Irrigation Tile Card** in HACS, select **Download**
+5. Reload the browser when prompted (Ctrl/Cmd + Shift + R)
+
+HACS registers the resource automatically, and will notify you when I publish an update.
+
+### Manual
+
+Copy `dist/irrigation-tile-card.js` to your Home Assistant `config/www/` folder, then add the
+resource in **Settings → Dashboards → ⋮ → Resources**:
+
+| Field | Value |
+| --- | --- |
+| URL | `/local/irrigation-tile-card.js` |
+| Resource type | `JavaScript module` |
+
+## Configure
+
+Add a **Manual** card to a view:
+
+```yaml
+type: custom:irrigation-tile-card
+name: Irrigation
+icon: mdi:sprinkler-variant
+
+# Controller switches and numbers (all optional except `main` if you want Start/Stop)
+main: switch.my_controller_irrigation
+auto_advance: switch.my_controller_irrigation_auto_advance
+reverse: switch.my_controller_irrigation_reverse
+queue_enable: switch.my_controller_irrigation_queue_enable
+multiplier: number.my_controller_irrigation_multiplier
+repeat: number.my_controller_irrigation_repeat
+skip: button.my_controller_skip_zone        # optional, enables Skip
+
+zones:
+  - name: Front Lawn
+    icon: mdi:grass
+    valve: switch.my_controller_front_lawn
+    enabled: switch.my_controller_enable_front_lawn
+    duration: number.my_controller_front_lawn_run_duration
+
+  - name: Back Garden
+    icon: mdi:flower
+    valve: switch.my_controller_back_garden
+    enabled: switch.my_controller_enable_back_garden
+    duration: number.my_controller_back_garden_run_duration
+```
+
+A full, real-world configuration is in
+[`examples/waternator-5000.yaml`](examples/waternator-5000.yaml) (a LilyGO T-Relay-8 with seven
+valves).
+
+### Top-level options
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `name` | `Irrigation` | Card title |
+| `icon` | `mdi:sprinkler-variant` | Header icon |
+| `show_queue` | `true` | Set `false` to hide the zone list |
+| `show_modes` | `true` | Set `false` to hide the footer chips |
+| `main` | — | The `main_switch`. Drives Start/Stop and the "is a cycle running" state |
+| `auto_advance` | — | Required for queue tracking |
+| `reverse` | — | Flipped cycle order |
+| `queue_enable` | — | Shown as a chip |
+| `multiplier` | — | Shown as a chip, and applied to durations |
+| `repeat` | — | Shown as a chip, and included in total time |
+| `skip` | — | A button entity that triggers `sprinkler.next_valve` |
+
+### Zone options
+
+| Key | Required | Notes |
+| --- | --- | --- |
+| `valve` | ✅ | The valve switch created by the sprinkler component |
+| `name` | | Defaults to the entity id, prettified |
+| `icon` | | Defaults to `mdi:water` |
+| `enabled` | | The `Enable …` switch. If omitted, the zone always counts as enabled |
+| `duration` | | Defaults to the valve id with `switch.` → `number.` and `_run_duration` appended — which matches the naming the component generates |
+
+`duration` respects `unit_of_measurement`, so a number configured in minutes
+(`unit_of_measurement: min`) works without changes.
+
+## Skip (optional, needs a small ESPHome change)
+
+Ending a zone early has to happen on the device. Turning the valve switch **off** calls
+`sprinkler.shutdown` and kills the whole cycle; turning the *next* valve **on** disables
+auto-advance and runs it alone. Neither is a skip. The controller's own `next_valve` action is
+the right primitive, but ESPHome only exposes it as a button or API action.
+
+Apply [`examples/esphome-skip-button.yaml`](examples/esphome-skip-button.yaml) and flash:
+
+```yaml
+sprinkler:
+  - id: irrigation_ctrlr
+    # ... existing configuration ...
+    next_prev_ignore_disabled: true   # Skip lands on the next ENABLED zone
+
+button:
+  - platform: template
+    name: Irrigation Skip Zone
+    icon: mdi:skip-next
+    on_press:
+      - sprinkler.next_valve: irrigation_ctrlr
+```
+
+Then set `skip: button.my_controller_skip_zone`. Until that entity exists the card hides the
+button, so adding the config line early is harmless.
+
+> **Note:** `next_valve` advances *numerically* and doesn't consult the queue. If you use
+> `queue_enable`, Skip steps to the next valve in order rather than the next *queued* one.
+
+## Behaviour notes
+
+- **Queue badges show position, not just "next".** The immediately-next zone is labelled
+  `next`; the ones after it get an ordinal pill (`2nd`, `3rd`, …) so it's obvious they aren't
+  all next in line.
+- **Single-zone runs deliberately show no queue.** Tapping a zone turns one valve on, which the
+  firmware treats as "run this one valve" and disables auto-advance. Showing a queue there
+  would be a lie — and Skip is hidden for the same reason.
+- **`done` ticks are session state.** A zone is marked `done` when the running valve changes,
+  and cleared when the controller stops. It resets if you reload mid-cycle. The short gap the
+  firmware leaves between zones keeps the finished zone marked.
+- **"Time left" comes from `last_changed`**, so it inherits the one-or-two-second reporting
+  latency of the ESPHome → HA state push. It is not a separate countdown owned by the card.
+- **Changing the multiplier mid-run** affects the next zone, not the current one — matching the
+  documented firmware behaviour.
+
+## Development
+
+```bash
+npm install
+npm run build      # -> dist/irrigation-tile-card.js
+npm run watch
+
+npm run preview    # local harness with mock states and real MDI icons
+cd test/dist && python3 -m http.server 8899
+# open http://localhost:8899/?scene=cycle&theme=dark
+```
+
+Preview scenes: `cycle`, `single`, `idle`. Themes: `dark`, `light`.
+
+`dist/` is committed so HACS can serve it directly. CI verifies it matches `src/` — run
+`npm run build` before tagging a release.
+
+## Licence
+
+MIT

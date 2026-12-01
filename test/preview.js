@@ -1,0 +1,154 @@
+import * as MDI from '@mdi/js';
+import '../src/irrigation-tile-card.js';
+
+/* ---- stand-in for Home Assistant's <ha-icon> ------------------------- */
+function iconPath(icon) {
+  if (!icon) return '';
+  const name = icon.replace(/^mdi:/, '');
+  const key = 'mdi' + name.split(/[-_]/).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('');
+  return MDI[key] || MDI.mdiCircleSmall || '';
+}
+
+class HaIcon extends HTMLElement {
+  static get observedAttributes() {
+    return ['icon'];
+  }
+  connectedCallback() {
+    this._render();
+  }
+  attributeChangedCallback() {
+    this._render();
+  }
+  _render() {
+    if (!this.isConnected) return;
+    const size = (getComputedStyle(this).getPropertyValue('--mdc-icon-size') || '24px').trim();
+    this.innerHTML = `<svg viewBox="0 0 24 24" style="width:${size};height:${size};fill:currentColor;display:block"><path d="${iconPath(this.getAttribute('icon'))}"></path></svg>`;
+  }
+}
+customElements.define('ha-icon', HaIcon);
+
+/* ---- zones (order matches the ESPHome sprinkler `valves:` list) ------ */
+const ZONES = [
+  {
+    name: 'Front Garden / West Side',
+    icon: 'mdi:flower-tulip',
+    valve: 'switch.outside_waternator_5000_front_garden_west_side',
+    duration: 'number.outside_waternator_5000_front_garden_west_side_run_duration',
+    enabled: 'switch.outside_waternator_5000_enable_front_garden_west_side',
+    on: true,
+  },
+  {
+    name: 'Front Lawn',
+    icon: 'mdi:grass',
+    valve: 'switch.waternator_5000_front_lawn',
+    duration: 'number.waternator_5000_front_lawn_run_duration',
+    enabled: 'switch.waternator_5000_enable_front_lawn',
+    on: true,
+  },
+  {
+    name: 'Unknown 2',
+    icon: 'mdi:sprinkler',
+    valve: 'switch.outside_waternator_5000_unknown_2',
+    duration: 'number.outside_waternator_5000_unknown_2_run_duration',
+    enabled: 'switch.outside_waternator_5000_enable_unknown_2',
+    on: false,
+  },
+  {
+    name: 'Back Garden',
+    icon: 'mdi:flower',
+    valve: 'switch.waternator_5000_back_garden',
+    duration: 'number.waternator_5000_back_garden_run_duration',
+    enabled: 'switch.waternator_5000_enable_back_garden',
+    on: true,
+  },
+  {
+    name: 'Deck Misters',
+    icon: 'mdi:sprinkler-fire',
+    valve: 'switch.waternator_5000_deck_misters',
+    duration: 'number.waternator_5000_deck_misters_run_duration',
+    enabled: 'switch.waternator_5000_enable_deck_misters',
+    on: true,
+  },
+  {
+    name: 'Unknown 4',
+    icon: 'mdi:sprinkler',
+    valve: 'switch.outside_waternator_5000_unknown_4',
+    duration: 'number.outside_waternator_5000_unknown_4_run_duration',
+    enabled: 'switch.outside_waternator_5000_enable_unknown_4',
+    on: false,
+  },
+  {
+    name: 'Unknown 5',
+    icon: 'mdi:sprinkler',
+    valve: 'switch.outside_waternator_5000_unknown_5',
+    duration: 'number.outside_waternator_5000_unknown_5_run_duration',
+    enabled: 'switch.outside_waternator_5000_enable_unknown_5',
+    on: false,
+  },
+];
+
+/* ---- mock hass ------------------------------------------------------- */
+function makeHass({ running = null, autoAdvance = false, elapsed = 0, durations = 900 }) {
+  const now = Date.now();
+  const st = {};
+  const put = (id, state, attributes = {}, changedAt = now) => {
+    st[id] = {
+      entity_id: id,
+      state,
+      attributes,
+      last_changed: new Date(changedAt).toISOString(),
+      last_updated: new Date(changedAt).toISOString(),
+    };
+  };
+
+  put('switch.waternator_5000_irrigation', running ? 'on' : 'off', { friendly_name: 'Irrigation' }, now - elapsed * 1000);
+  put('switch.waternator_5000_irrigation_auto_advance', autoAdvance ? 'on' : 'off', {});
+  put('switch.waternator_5000_irrigation_reverse', 'off', {});
+  put('switch.waternator_5000_irrigation_queue_enable', 'off', {});
+  put('number.waternator_5000_irrigation_multiplier', '1.0', { min: 0, max: 10, step: 0.1 });
+  put('number.waternator_5000_irrigation_repeat', '0', { min: 0, max: 10, step: 1 });
+  put('button.waternator_5000_skip_zone', String(now / 1000), { device_class: 'restart' });
+
+  for (const z of ZONES) {
+    const isRunning = running && z.valve === `switch.${running}`;
+    put(z.valve, isRunning ? 'on' : 'off', { friendly_name: z.name, icon: z.icon }, now - (isRunning ? elapsed * 1000 : 0));
+    put(z.duration, String(durations), { unit_of_measurement: 's', min: 1, max: 86400 });
+    put(z.enabled, z.on ? 'on' : 'off', {});
+  }
+  return { states: st, callService: () => {}, config: {}, callWS: async () => [] };
+}
+
+const CONFIG = {
+  type: 'custom:irrigation-tile-card',
+  name: 'Irrigation',
+  main: 'switch.waternator_5000_irrigation',
+  auto_advance: 'switch.waternator_5000_irrigation_auto_advance',
+  reverse: 'switch.waternator_5000_irrigation_reverse',
+  queue_enable: 'switch.waternator_5000_irrigation_queue_enable',
+  multiplier: 'number.waternator_5000_irrigation_multiplier',
+  repeat: 'number.waternator_5000_irrigation_repeat',
+  skip: 'button.waternator_5000_skip_zone',
+  zones: ZONES.map(({ name, icon, valve, duration, enabled }) => ({ name, icon, valve, duration, enabled })),
+};
+
+/* ---- scenes ---------------------------------------------------------- */
+const params = new URLSearchParams(location.search);
+const scene = params.get('scene') || 'cycle';
+document.documentElement.dataset.theme = params.get('theme') || 'dark';
+
+const card = document.createElement('irrigation-tile-card');
+card.setConfig(CONFIG);
+
+if (scene === 'idle') {
+  card.hass = makeHass({});
+} else if (scene === 'single') {
+  card.hass = makeHass({ running: 'waternator_5000_back_garden', autoAdvance: false, elapsed: 252, durations: 900 });
+} else {
+  // Mid-cycle: the first zone has already finished, the second is running.
+  card.hass = makeHass({ running: 'outside_waternator_5000_front_garden_west_side', autoAdvance: true, elapsed: 900, durations: 900 });
+  setTimeout(() => {
+    card.hass = makeHass({ running: 'waternator_5000_front_lawn', autoAdvance: true, elapsed: 300, durations: 900 });
+  }, 30);
+}
+
+document.getElementById('stage').appendChild(card);

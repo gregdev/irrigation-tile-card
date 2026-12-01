@@ -1,0 +1,32 @@
+{
+  "name": "irrigation-tile-card",
+  "version": "1.0.0",
+  "description": "A single-tile Lovelace card for ESPHome sprinkler controllers: running zone, countdown, queue and per-zone durations.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Greg Smith",
+  "keywords": [
+    "home-assistant",
+    "lovelace",
+    "custom-card",
+    "esphome",
+    "sprinkler",
+    "irrigation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gregdev/irrigation-tile-card.git"
+  },
+  "scripts": {
+    "build": "esbuild src/irrigation-tile-card.js --bundle --minify --format=esm --target=es2021 --outfile=dist/irrigation-tile-card.js",
+    "watch": "npm run build -- --watch",
+    "preview": "esbuild test/preview.js --bundle --format=esm --target=es2021 --outfile=test/dist/bundle.js && cp test/index.html test/dist/index.html"
+  },
+  "dependencies": {
+    "lit": "^3.2.1"
+  },
+  "devDependencies": {
+    "@mdi/js": "^7.4.47",
+    "esbuild": "^0.28.2"
+  }
+}

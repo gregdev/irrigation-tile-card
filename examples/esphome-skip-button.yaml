@@ -1,0 +1,45 @@
+# Waternator 5000 — skip-to-next-zone support
+#
+# The card's "Skip" button calls the sprinkler controller's own `next_valve`
+# action, which is the only correct way to end a zone early:
+#   - turning the valve switch off calls `sprinkler.shutdown` and kills the cycle
+#   - turning the next valve on disables auto-advance and runs it on its own
+# So the action has to run on the device, and ESPHome only exposes it via a
+# button (or an `api: actions:` entry — see the note at the bottom).
+#
+# Apply these two edits in ESPHome Builder, then install/OTA.
+# The card works without them; this only adds the Skip button.
+
+# ---------------------------------------------------------------------------
+# 1. Add `next_prev_ignore_disabled` to the existing sprinkler block so that
+#    Skip lands on the next ENABLED zone instead of stepping onto one of the
+#    disabled "Unknown" relays.
+# ---------------------------------------------------------------------------
+sprinkler:
+  - id: irrigation_ctrlr
+    # ... existing configuration unchanged ...
+    next_prev_ignore_disabled: true
+
+# ---------------------------------------------------------------------------
+# 2. Add a button that triggers the controller's next_valve action.
+# ---------------------------------------------------------------------------
+button:
+  - platform: template
+    name: Irrigation Skip Zone
+    id: irrigation_skip_zone
+    icon: mdi:skip-next
+    on_press:
+      - sprinkler.next_valve: irrigation_ctrlr
+
+
+# ---------------------------------------------------------------------------
+# Alternative: expose it as a Home Assistant action instead of a button.
+# Then set `skip: esphome.waternator_5000_next_zone` in the card config and
+# change the card to call the action rather than button.press.
+#
+# api:
+#   actions:
+#     - action: next_zone
+#       then:
+#         - sprinkler.next_valve: irrigation_ctrlr
+# ---------------------------------------------------------------------------
