@@ -27,6 +27,30 @@ class HaIcon extends HTMLElement {
 }
 customElements.define('ha-icon', HaIcon);
 
+/* ---- stand-in for Home Assistant's <ha-card> -------------------------
+ * <ha-card> is rendered inside the card's shadow root, so page-level CSS
+ * cannot style it. Registering a real element keeps the preview faithful.
+ * -------------------------------------------------------------------- */
+class HaCard extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>
+        :host {
+          display: block;
+          background: var(--card-background-color, #1c1c1c);
+          border-radius: var(--ha-card-border-radius, 12px);
+          box-shadow: var(--ha-card-box-shadow, 0 2px 4px rgba(0, 0, 0, 0.2));
+          overflow: hidden;
+        }
+      </style>
+      <slot></slot>
+    `;
+  }
+}
+if (!customElements.get('ha-card')) customElements.define('ha-card', HaCard);
+
 /* ---- zones (order matches the ESPHome sprinkler `valves:` list) ------ */
 const ZONES = [
   {
