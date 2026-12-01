@@ -1,5 +1,10 @@
 # Irrigation Tile Card
 
+[![GitHub release](https://img.shields.io/github/v/release/gregdev/irrigation-tile-card?sort=semver)](https://github.com/gregdev/irrigation-tile-card/releases)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Build](https://github.com/gregdev/irrigation-tile-card/actions/workflows/build.yml/badge.svg)](https://github.com/gregdev/irrigation-tile-card/actions/workflows/build.yml)
+[![License](https://img.shields.io/github/license/gregdev/irrigation-tile-card)](LICENSE)
+
 A single-tile Lovelace card for an **ESPHome `sprinkler` controller** — running zone,
 countdown, queue and per-zone durations in one card.
 
@@ -46,7 +51,9 @@ This card derives all three, using exactly the rules the firmware uses.
 4. Find **Irrigation Tile Card** in HACS, select **Download**
 5. Reload the browser when prompted (Ctrl/Cmd + Shift + R)
 
-HACS registers the resource automatically, and will notify you when I publish an update.
+HACS registers the resource automatically, and will notify you when a new release is published.
+
+[![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=gregdev&repository=irrigation-tile-card&category=dashboard)
 
 ### Manual
 
