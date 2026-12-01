@@ -53,7 +53,7 @@ This card derives all three, using exactly the rules the firmware uses.
 
 HACS registers the resource automatically, and will notify you when a new release is published.
 
-[![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=gregdev&repository=irrigation-tile-card&category=dashboard)
+[![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=gregdev&repository=irrigation-tile-card&category=plugin)
 
 ### Manual
 
