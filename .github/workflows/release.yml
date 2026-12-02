@@ -1,0 +1,96 @@
+name: Release
+
+# Pushing a vX.Y.Z tag creates the GitHub Release, using that version's section
+# from CHANGELOG.md as the body.
+#
+# A git tag on its own is only a ref — HACS reads *releases*, so a tag without
+# one is invisible to it. This makes the tag the single action required.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  # Lets a failed release be retried without moving the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release, e.g. v1.2.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          # Full history so the compare link and tag list resolve.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      # ---- guards -------------------------------------------------------
+      # Both would otherwise ship something subtly wrong: a bundle that
+      # doesn't match src/, or notes for the wrong version.
+
+      - name: Check tag matches package.json
+        run: |
+          VERSION="${TAG#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$PKG" ]; then
+            echo "::error::Tag is ${TAG} but package.json says ${PKG}. Bump package.json before tagging."
+            exit 1
+          fi
+          echo "Tag ${TAG} matches package.json."
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # HACS serves dist/ straight from the tag, so a stale bundle would ship
+      # code that doesn't match src/.
+      - name: Check dist is in sync with src
+        run: |
+          if ! git diff --quiet -- dist/; then
+            echo "::error::dist/ is out of date. Run 'npm run build' and commit the result before tagging."
+            git diff --stat -- dist/
+            exit 1
+          fi
+          echo "dist/ is up to date."
+
+      # ---- release notes ------------------------------------------------
+
+      - name: Extract changelog section
+        run: python3 .github/scripts/changelog_section.py "${TAG#v}" --out release-notes.md
+
+      # ---- publish ------------------------------------------------------
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — updating notes only."
+            gh release edit "$TAG" \
+              --title "$TAG" \
+              --notes-file release-notes.md
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi
+
+          # HACS ignores drafts and prereleases, so make sure this isn't one.
+          gh release view "$TAG" \
+            --json isDraft,isPrerelease,tagName \
+            --jq '"published \(.tagName) (draft=\(.isDraft), prerelease=\(.isPrerelease))"'

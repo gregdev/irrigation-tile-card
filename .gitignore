@@ -5,3 +5,6 @@ test/dist/
 
 # Personal device configuration — never published
 esphome.yaml
+
+# Python bytecode from .github/scripts
+__pycache__/
