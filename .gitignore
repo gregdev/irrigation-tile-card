@@ -2,3 +2,6 @@ node_modules/
 test/dist/
 .dev/
 .DS_Store
+
+# Personal device configuration — never published
+esphome.yaml

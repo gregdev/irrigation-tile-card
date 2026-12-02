@@ -19,9 +19,9 @@ multiplier: number.waternator_5000_irrigation_multiplier
 repeat: number.waternator_5000_irrigation_repeat
 
 # Enables the "Skip" button (end this zone, move to the next).
-# Requires the button from esphome-skip-button.yaml — until that entity exists
-# the card hides the button, so this line is safe to leave in place.
-skip: button.waternator_5000_skip_zone
+# Requires the button from examples/esphome-actions.yaml — until that
+# entity exists the card hides the button, so this line is safe to leave in.
+skip: button.waternator_5000_irrigation_skip_zone
 
 zones:
   # 1 — Relay 2 (GPIO32)

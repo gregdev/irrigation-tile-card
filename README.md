@@ -137,7 +137,7 @@ Ending a zone early has to happen on the device. Turning the valve switch **off*
 auto-advance and runs it alone. Neither is a skip. The controller's own `next_valve` action is
 the right primitive, but ESPHome only exposes it as a button or API action.
 
-Apply [`examples/esphome-skip-button.yaml`](examples/esphome-skip-button.yaml) and flash:
+Apply [`examples/esphome-actions.yaml`](examples/esphome-actions.yaml) and flash:
 
 ```yaml
 sprinkler:
@@ -153,11 +153,38 @@ button:
       - sprinkler.next_valve: irrigation_ctrlr
 ```
 
-Then set `skip: button.my_controller_skip_zone`. Until that entity exists the card hides the
-button, so adding the config line early is harmless.
+Then set `skip: button.<device>_irrigation_skip_zone`. Until that entity exists the card hides
+the button, so adding the config line early is harmless.
 
-> **Note:** `next_valve` advances *numerically* and doesn't consult the queue. If you use
-> `queue_enable`, Skip steps to the next valve in order rather than the next *queued* one.
+## Running a specific sequence of zones (optional)
+
+A full cycle runs every *enabled* zone in order, which covers the common case: toggle the
+`Enable …` switches, press Start.
+
+If you need an arbitrary order, or a one-off pair, the same `examples/esphome-actions.yaml`
+snippet exposes the controller's queue to Home Assistant. Then a script can do:
+
+```yaml
+script:
+  run_front_lawn_then_back_garden:
+    alias: Front Lawn then Back Garden
+    sequence:
+      - action: esphome.<device>_clear_queue
+      - action: esphome.<device>_queue_zone
+        data:
+          valve: 1          # 0-based position in your sprinkler `valves:` list
+      - action: esphome.<device>_queue_zone
+        data:
+          valve: 3
+      - action: esphome.<device>_start_queue
+```
+
+Queued zones run for their own configured duration × multiplier. Queued valves ignore the
+enable switches, so this works even with every zone disabled.
+
+> **Careful:** a full cycle with *no* zones enabled doesn't do nothing — the firmware
+> auto-enables and runs **every** valve. Never leave all the enable switches off and press Start
+> expecting a no-op.
 
 ## Behaviour notes
 

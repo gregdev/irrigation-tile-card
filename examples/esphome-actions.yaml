@@ -1,0 +1,96 @@
+# ESPHome additions for Irrigation Tile Card
+#
+# Two independent optional features:
+#   1. A Skip button  -> enables the card's "Skip" button
+#   2. API actions    -> lets Home Assistant run an arbitrary sequence of zones
+#
+# Both are optional. The card works without either; `skip` is simply hidden
+# until the button entity exists.
+#
+# Replace `irrigation_ctrlr` with the `id:` of your sprinkler block, and adjust
+# entity names so the generated ids match what you put in the card config.
+# The device name prefix comes from `esphome: name:`.
+
+
+# ---------------------------------------------------------------------------
+# 1. Skip button
+#
+# Ends the active zone immediately and advances to the next one.
+#
+# Why a button and not a switch: turning a valve switch OFF calls
+# `sprinkler.shutdown` and kills the whole cycle, and turning the NEXT valve
+# switch ON disables auto-advance and runs it alone. Neither is a skip, so the
+# controller's own `next_valve` action has to run on the device.
+# ---------------------------------------------------------------------------
+button:
+  - platform: template
+    name: Irrigation Skip Zone
+    icon: mdi:skip-next
+    on_press:
+      - sprinkler.next_valve: irrigation_ctrlr
+
+
+# ---------------------------------------------------------------------------
+# 2. API actions
+#
+# Callable from Home Assistant as esphome.<device_name>_<action>, e.g.
+#   esphome.waternator_5000_queue_zone
+#
+# `valve` is the 0-based position in the sprinkler `valves:` list.
+# ---------------------------------------------------------------------------
+api:
+  encryption:
+    key: !secret api_encryption_key
+  actions:
+    # Append a zone to the controller's queue.
+    # Runs for that zone's own run_duration x multiplier.
+    - action: queue_zone
+      variables:
+        valve: int
+      then:
+        - sprinkler.queue_valve:
+            id: irrigation_ctrlr
+            valve_number: !lambda 'return valve;'
+
+    - action: clear_queue
+      then:
+        - sprinkler.clear_queued_valves:
+            id: irrigation_ctrlr
+
+    # Run the queued zones, then stop. Ignores the enable switches.
+    - action: start_queue
+      then:
+        - sprinkler.start_from_queue:
+            id: irrigation_ctrlr
+
+    # Run exactly one zone, then stop.
+    - action: start_zone
+      variables:
+        valve: int
+      then:
+        - sprinkler.start_single_valve:
+            id: irrigation_ctrlr
+            valve_number: !lambda 'return valve;'
+
+    - action: next_zone
+      then:
+        - sprinkler.next_valve: irrigation_ctrlr
+
+    - action: previous_zone
+      then:
+        - sprinkler.previous_valve: irrigation_ctrlr
+
+    - action: stop_all
+      then:
+        - sprinkler.shutdown: irrigation_ctrlr
+
+
+# ---------------------------------------------------------------------------
+# Also worth adding inside your `sprinkler:` block
+#
+# Without this, next_valve steps to the next valve numerically and can land on
+# a zone you have disabled — so Skip would select a zone that never waters.
+# ---------------------------------------------------------------------------
+# sprinkler:
+#   - id: irrigation_ctrlr
+#     next_prev_ignore_disabled: true
