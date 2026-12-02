@@ -156,7 +156,20 @@ const CONFIG = {
 };
 
 /* ---- scenes ---------------------------------------------------------- */
-const params = new URLSearchParams(location.search);
+// Read from the hash first: some remote-workspace proxies rewrite query
+// strings, which would otherwise mangle `?scene=`. Decode first, because the
+// same proxies may percent-encode the separators.
+function readParams() {
+  const raw = location.hash.slice(1) || location.search.slice(1);
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    /* leave as-is */
+  }
+  return new URLSearchParams(decoded);
+}
+const params = readParams();
 const scene = params.get('scene') || 'cycle';
 document.documentElement.dataset.theme = params.get('theme') || 'dark';
 
@@ -167,6 +180,11 @@ if (scene === 'idle') {
   card.hass = makeHass({});
 } else if (scene === 'single') {
   card.hass = makeHass({ running: 'waternator_5000_back_garden', autoAdvance: false, elapsed: 252, durations: 900 });
+} else if (scene === 'unmanaged') {
+  // The controller is running Deck Misters, which this card's config omits.
+  card.hass = makeHass({ running: 'waternator_5000_deck_misters', autoAdvance: true, elapsed: 640, durations: 900 });
+  // Drop Deck Misters from the card's zone list, as the real config does.
+  card.setConfig({ ...CONFIG, zones: CONFIG.zones.filter((z) => !z.valve.includes('deck_misters')) });
 } else {
   // Mid-cycle: the first zone has already finished, the second is running.
   card.hass = makeHass({ running: 'outside_waternator_5000_front_garden_west_side', autoAdvance: true, elapsed: 900, durations: 900 });

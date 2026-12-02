@@ -5,6 +5,11 @@
 #
 # The zone order below matches the `valves:` order in waternator-5000.yaml.
 # Reorder these entries if you reorder the valves in ESPHome.
+#
+# "Deck Misters" is deliberately NOT listed. It's a misting line for climate
+# control rather than irrigation, so it doesn't belong in a watering schedule.
+# Its enable switch is also off in ESPHome — otherwise a full cycle would still
+# run it (see "Excluding a zone" in the README).
 
 type: custom:irrigation-tile-card
 name: Irrigation
@@ -53,11 +58,10 @@ zones:
     duration: number.waternator_5000_back_garden_run_duration
 
   # 5 — Relay 6 (GPIO19)
-  - name: Deck Misters
-    icon: mdi:sprinkler-fire
-    valve: switch.waternator_5000_deck_misters
-    enabled: switch.waternator_5000_enable_deck_misters
-    duration: number.waternator_5000_deck_misters_run_duration
+  # Deck Misters (misting system, not irrigation) — intentionally excluded.
+  # switch.waternator_5000_deck_misters
+  # number.waternator_5000_deck_misters_run_duration
+  # switch.waternator_5000_enable_deck_misters   <- also switched off in ESPHome
 
   # 6 — Relay 7 (GPIO18)
   - name: Unknown 4

@@ -18,6 +18,11 @@ import { LitElement, html, css } from 'lit';
 const RING_R = 52;
 const RING_C = 2 * Math.PI * RING_R;
 
+// The firmware opens the pump/valve slightly before the distribution valve
+// (pump_start_valve_delay), so give it a grace period before concluding that
+// some other, unmanaged valve is what's actually running.
+const UNMANAGED_GRACE_MS = 5000;
+
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /** 3725 -> "1:02:05", 125 -> "2:05" */
@@ -71,7 +76,13 @@ class IrrigationTileCard extends LitElement {
     if (!this._tick) {
       this._tick = window.setInterval(() => {
         this._now = Date.now();
-        if (this._model()?.running) this.requestUpdate();
+        const cfg = this._config;
+        if (!cfg || !this._hass) return;
+        // Keep counting while anything is active: a listed zone, or the
+        // controller running something this card doesn't list.
+        if (cfg.zones.some((z) => this._isOn(z.valve)) || this._isOn(cfg.main)) {
+          this.requestUpdate();
+        }
       }, 1000);
     }
   }
@@ -246,6 +257,16 @@ class IrrigationTileCard extends LitElement {
 
     const running = zones.find((z) => z.running) || null;
 
+    // The controller can be running a valve this card doesn't list (disabled
+    // here but not in ESPHome, or deliberately left out). Detect it so the
+    // card doesn't claim to be idle or "Starting…" forever.
+    const mainState = this._state(cfg.main);
+    const mainElapsedMs =
+      mainOn && mainState?.last_changed
+        ? this._now - new Date(mainState.last_changed).getTime()
+        : 0;
+    const unmanaged = mainOn && !running && mainElapsedMs > UNMANAGED_GRACE_MS;
+
     // Reset completion tracking whenever the controller is fully idle.
     if (!mainOn) {
       if (this._done.size) this._done = new Set();
@@ -289,6 +310,8 @@ class IrrigationTileCard extends LitElement {
     return {
       zones,
       running,
+      unmanaged,
+      mainElapsed: mainOn ? Math.max(0, mainElapsedMs / 1000) : 0,
       queue,
       autoAdvance,
       reverse,
@@ -399,9 +422,11 @@ class IrrigationTileCard extends LitElement {
       ? model.autoAdvance
         ? 'Cycle running'
         : 'Single zone'
-      : model.mainOn
-        ? 'Starting…'
-        : 'Idle';
+      : model.unmanaged
+        ? 'Other zone active'
+        : model.mainOn
+          ? 'Starting…'
+          : 'Idle';
 
     return html`
       <header class="head">
@@ -495,6 +520,32 @@ class IrrigationTileCard extends LitElement {
                     </span>
                   `
                 : ''}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    // The controller is running something this card doesn't list — say so
+    // rather than pretending to be idle.
+    if (model.unmanaged) {
+      return html`
+        <section class="hero idle">
+          <div class="idle-icon unmanaged">
+            <ha-icon icon="mdi:sprinkler-variant"></ha-icon>
+          </div>
+          <div class="hero-info">
+            <div class="hero-zone">
+              <span>Zone not on this card</span>
+            </div>
+            <div class="hero-row">
+              <span class="muted">Active for ${fmtClock(model.mainElapsed)}</span>
+            </div>
+            <div class="hero-actions">
+              <button class="ghost danger" @click=${this._stop}>
+                <ha-icon icon="mdi:stop-circle-outline"></ha-icon>
+                <span>Stop</span>
+              </button>
             </div>
           </div>
         </section>
@@ -900,6 +951,15 @@ class IrrigationTileCard extends LitElement {
 
     .idle-icon ha-icon {
       --mdc-icon-size: 40px;
+    }
+
+    /* Running a valve this card doesn't manage: solid, not dashed, so it
+       reads as "something is happening" rather than "waiting". */
+    .idle-icon.unmanaged {
+      border-style: solid;
+      color: var(--primary-color);
+      background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+      border-color: color-mix(in srgb, var(--primary-color) 22%, transparent);
     }
 
     .hero-info {

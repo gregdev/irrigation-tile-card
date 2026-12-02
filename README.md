@@ -186,11 +186,41 @@ enable switches, so this works even with every zone disabled.
 > auto-enables and runs **every** valve. Never leave all the enable switches off and press Start
 > expecting a no-op.
 
+## Excluding a zone
+
+Leaving a zone out of the card's `zones:` list only hides it. **The firmware still runs it**
+as part of a full cycle if its `Enable …` switch is on — so the card and the controller will
+disagree: the cycle will take longer than the card claims, and during that zone the card has
+nothing to report.
+
+To exclude a zone properly, turn off its **enable switch** too:
+
+```
+switch.your_device_enable_<zone>   ->  off
+```
+
+The controller then skips it in full cycles, and the card's queue matches reality.
+
+If that valve isn't irrigation at all — a misting line, a hose tap — it's worth going further
+and taking it out of the `sprinkler` controller in ESPHome. A zone that isn't part of the
+watering schedule doesn't belong in the schedule's controller, and leaving it there means
+every full cycle has to think about it.
+
+As a safety net, if the controller is running a valve this card doesn't list, the card says
+**"Zone not on this card"** with the elapsed time and a Stop button, rather than claiming to be
+idle.
+
+> **Careful:** a full cycle with *no* zones enabled doesn't do nothing — the firmware
+> auto-enables and runs **every** valve. Never leave all the enable switches off and press Start
+> expecting a no-op.
+
 ## Behaviour notes
 
 - **Queue badges show position, not just "next".** The immediately-next zone is labelled
   `next`; the ones after it get an ordinal pill (`2nd`, `3rd`, …) so it's obvious they aren't
   all next in line.
+- **Only list zones that are in the watering schedule.** See [Excluding a zone](#excluding-a-zone):
+  dropping a zone from `zones:` hides it but doesn't stop the firmware running it.
 - **Single-zone runs deliberately show no queue.** Tapping a zone turns one valve on, which the
   firmware treats as "run this one valve" and disables auto-advance. Showing a queue there
   would be a lie — and Skip is hidden for the same reason.
