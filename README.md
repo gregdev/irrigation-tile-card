@@ -214,6 +214,89 @@ idle.
 > auto-enables and runs **every** valve. Never leave all the enable switches off and press Start
 > expecting a no-op.
 
+### Turning an excluded valve into a plain switch
+
+If the valve isn't irrigation at all (a misting line, a hose tap), take it out of the `sprinkler`
+block and give it its own switch:
+
+```yaml
+switch:
+  - platform: template
+    name: Deck Misters
+    id: deck_misters_sw
+    optimistic: false
+    lambda: |-
+      return id(relay_deck_misters).state;
+    turn_on_action:
+      - switch.turn_on: relay_deck_misters
+    turn_off_action:
+      - switch.turn_off: relay_deck_misters
+```
+
+It then appears in Home Assistant as a normal switch you can hang a Zigbee button off.
+
+**If that valve needs a shared master/pump relay, the two owners will fight over it.** The
+sprinkler controller turns its `pump_switch_id` off at the end of every zone, so a manually-opened
+master gets closed underneath your misting, silently. Guard both sides:
+
+```yaml
+sprinkler:
+  - id: irrigation_ctrlr
+    main_switch:
+      name: Irrigation
+      id: irrigation_main_sw      # main is on whenever a valve is active
+      on_turn_on:
+        # Close the misting valve so the two don't split pressure. Do NOT
+        # close the master here: this fires when the zone valve opens, i.e.
+        # after pump_start_valve_delay, so it would cut water to that zone.
+        - switch.turn_off: relay_deck_misters
+      on_turn_off:
+        # Release the master once the cycle is done and pump_stop_pump_delay
+        # has elapsed, in case misting had opened it.
+        - delay: 2s
+        - if:
+            condition:
+              and:
+                - switch.is_off: irrigation_main_sw
+                - switch.is_off: relay_deck_misters
+            then:
+              - switch.turn_off: relay_master_valve
+
+switch:
+  - platform: template
+    name: Deck Misters
+    id: deck_misters_sw
+    optimistic: false
+    lambda: |-
+      return id(relay_deck_misters).state;
+    turn_on_action:
+      - if:
+          condition:
+            switch.is_on: irrigation_main_sw
+          then:
+            - logger.log:
+                format: "Deck Misters: refused - irrigation cycle is running"
+                level: WARN
+          else:
+            - switch.turn_on: relay_master_valve
+            - switch.turn_on: relay_deck_misters
+    turn_off_action:
+      - switch.turn_off: relay_deck_misters
+      - if:
+          condition:
+            switch.is_off: irrigation_main_sw   # don't cut an active zone
+          then:
+            - switch.turn_off: relay_master_valve
+```
+
+Two details that are easy to get wrong:
+
+- **Don't close the master in `main_switch.on_turn_on`.** That trigger fires when the *zone*
+  valve opens, which is after `pump_start_valve_delay` — closing the master there cuts the water
+  to the zone that just started.
+- **Guard the turn-off.** An automation sending `turn_off` to a switch that's already off can
+  still run the action; without the condition that would close the master mid-zone.
+
 ## Behaviour notes
 
 - **Queue badges show position, not just "next".** The immediately-next zone is labelled
