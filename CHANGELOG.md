@@ -7,9 +7,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Queue list with `done` / `running` / `next` / ordinal / `skipped` states, in cycle order
-  (honours the controller's `reverse` switch).
-- Optional **Skip** button to end the current zone early via `sprinkler.next_valve`.
+- **Unmanaged-zone reporting.** If the controller is running a valve the card doesn't
+  list (one left out of `zones:` but still enabled in ESPHome), the card now says
+  "Zone not on this card" with the elapsed time and a Stop button, instead of sitting on
+  "Starting…" for the whole zone.
+
+### Fixed
+
+- Preview harness now registers a real `<ha-card>` element, so the README screenshot shows
+  the actual card surface.
+
+### Docs
+
+- New "Excluding a zone" section: dropping a zone from `zones:` hides it but does not stop the
+  firmware running it — the enable switch must be turned off too.
+- New "Running a specific sequence of zones" section using the controller's queue, with
+  [`examples/esphome-actions.yaml`](examples/esphome-actions.yaml) exposing it to Home Assistant.
+- Notes on sharing a master/pump relay with a standalone switch, including the trap that
+  closing the master in `main_switch.on_turn_on` fires after `pump_start_valve_delay` and cuts
+  water to the zone that just started.
+
+### CI
+
+- Official HACS validation workflow.
 
 [1.1.0]: https://github.com/gregdev/irrigation-tile-card/releases/tag/v1.1.0
 
