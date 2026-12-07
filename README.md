@@ -116,6 +116,7 @@ valves).
 | `multiplier` | — | Shown as a chip, and applied to durations |
 | `repeat` | — | Shown as a chip, and included in total time |
 | `skip` | — | A button entity that triggers `sprinkler.next_valve` |
+| `groups` | `[]` | Optional list of sequential zone groups — see [Zone groups](#zone-groups) |
 
 ### Zone options
 
@@ -192,6 +193,46 @@ why HA's own Group helper is wrong for this, is in
 **Do not use HA's `group:` domain or the Group helper for watering zones.** They switch every
 member on *at once*, which opens all the valves simultaneously — halving pressure to each zone
 and doubling flow through a shared master relay. It appears to work while watering badly.
+
+#### Showing groups in the card
+
+Add a `groups:` list and the card renders one button per group, and understands a group run:
+
+```yaml
+type: custom:irrigation-tile-card
+# ... the usual config ...
+
+groups:
+  - name: Gardens
+    icon: mdi:flower
+    zones:                       # valve entity ids, or zone names
+      - switch.my_controller_front_garden_west_side
+      - switch.my_controller_back_garden
+    script: script.water_gardens  # the script from the example above
+    running: input_boolean.gardens_running   # optional, see below
+```
+
+| Key | Required | Notes |
+| --- | --- | --- |
+| `name` | ✅ | Button label |
+| `zones` | ✅ | Members, in watering order. Accepts valve entity ids or zone `name`s; unknown members are rejected so typos fail loudly |
+| `script` | | The script that queues and starts. Without it the button is inert |
+| `running` | | A helper that is ON for the whole group run — see below |
+
+While a group runs the card shows **"Group: <name>"**, a position pill in the hero
+(`1/2`), and the remaining members as `next` / `2nd` in the zone list. Group buttons are
+disabled while anything else is watering, since starting one clears the queue.
+
+<p align="center">
+  <img src="docs/preview-groups.png" alt="A group run in progress" width="380">
+</p>
+
+**Why `running` matters.** A group run is driven by `start_from_queue`, which turns
+auto-advance **off** — the same state as tapping a single zone. Without a helper, the card can
+only *infer* a group from "auto-advance is off and the active valve is a member", so tapping one
+of the group's zones by hand is indistinguishable from a group run and is reported as one. Set
+`running:` to the helper the script turns on and the card becomes exact. The example includes
+the `input_boolean` and an automation that clears it when the controller stops.
 
 A group run is driven by `start_from_queue`, which forces auto-advance off. The card only draws
 its queue when auto-advance is on, so during a group run it reports **"Single zone"** and shows

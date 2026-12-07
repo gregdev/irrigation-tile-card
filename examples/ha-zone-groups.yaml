@@ -56,6 +56,12 @@ script:
     mode: single
     max_exceeded: silent
     sequence:
+      # Mark the group as active for the whole run. The card reads this to know
+      # exactly which group is watering -- without it, tapping one of the
+      # group's zones by hand looks identical to a group run.
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.gardens_running
       # Start from a clean queue. Without this, entries left over from an
       # earlier group (or an aborted run) would be watered first.
       - action: esphome.waternator_5000_clear_queue
@@ -66,6 +72,36 @@ script:
         data:
           valve: 3        # Back Garden
       - action: esphome.waternator_5000_start_queue
+
+
+# ---------------------------------------------------------------------------
+# The helper the script and card share.
+# ---------------------------------------------------------------------------
+input_boolean:
+  gardens_running:
+    name: Gardens group running
+    icon: mdi:flower
+
+
+# ---------------------------------------------------------------------------
+# Clear the helper when the controller stops.
+#
+# `start_queue` returns as soon as the queue is handed to the device, so the
+# script can't turn the helper off at the end -- the watering outlives it. The
+# main switch goes off when the last valve closes, which is the real end.
+# ---------------------------------------------------------------------------
+automation:
+  - id: gardens_group_finished
+    alias: Gardens group finished
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: switch.waternator_5000_irrigation
+        to: 'off'
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.gardens_running
 
 
 # ---------------------------------------------------------------------------

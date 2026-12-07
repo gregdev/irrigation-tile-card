@@ -3,6 +3,35 @@
 All notable changes to this project are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] — 2026-12-08
+
+### Added
+
+- **Zone groups.** A `groups:` list renders one button per group in the tile; tapping it runs
+  the group's script, which queues each member zone so they water one after another.
+- Group runs are described properly: "Group: <name>" in the header, an `n/m` position pill in
+  the hero, and the remaining members shown as `next` / `2nd` in the zone list.
+- Optional `running:` helper per group. Without it the card infers a group run from
+  "auto-advance off and the active valve is a member", which cannot tell a group run from
+  tapping one of its zones by hand.
+- **Tooltips** on the Auto, Reverse, Queue, Multiplier and Repeat chips, showing what each does
+  and its current state. Anchored to grow inward so they can't be clipped by the card edge, and
+  suppressed on touch where they would stick after a tap.
+
+### Fixed
+
+- A zone whose enable switch is off is no longer struck through as "skipped" while it is
+  running or queued — queued valves run regardless of the enable switch, which matters for
+  group runs.
+
+### Docs
+
+- `examples/ha-zone-groups.yaml` gains the `input_boolean` and automation that track a group
+  run, and documents why HA's Group helper is wrong for watering zones.
+- README gains a "Zone groups" section and the `groups:` configuration reference.
+
+[1.2.0]: https://github.com/gregdev/irrigation-tile-card/releases/tag/v1.2.0
+
 ## [1.1.0] — 2026-12-02
 
 ### Added

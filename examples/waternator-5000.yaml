@@ -28,6 +28,18 @@ repeat: number.waternator_5000_irrigation_repeat
 # entity exists the card hides the button, so this line is safe to leave in.
 skip: button.waternator_5000_irrigation_skip_zone
 
+# Optional: sequential zone groups, shown as buttons in the tile.
+# Requires the script, input_boolean and automation from
+# examples/ha-zone-groups.yaml.
+groups:
+  - name: Gardens
+    icon: mdi:flower
+    zones:
+      - switch.outside_waternator_5000_front_garden_west_side
+      - switch.waternator_5000_back_garden
+    script: script.water_gardens
+    running: input_boolean.gardens_running
+
 zones:
   # 1 — Relay 2 (GPIO32)
   - name: Front Garden / West Side

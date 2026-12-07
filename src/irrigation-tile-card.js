@@ -163,6 +163,54 @@ class IrrigationTileCard extends LitElement {
       };
     });
 
+    // Groups are ordered valve lists driven by a script that queues each zone
+    // and calls start_from_queue. Members may be given as a valve entity id or
+    // as a zone `name`; resolving both keeps the config readable, and rejecting
+    // unknown members catches typos that would otherwise fail silently.
+    const byValve = new Map(zones.map((z) => [z.valve, z]));
+    const byName = new Map(zones.map((z) => [z.name.toLowerCase(), z]));
+
+    const groups = (config.groups || []).map((group, index) => {
+      if (!group || !group.name) {
+        throw new Error(`irrigation-tile-card: groups[${index}] is missing \`name\`.`);
+      }
+      if (!Array.isArray(group.zones) || group.zones.length === 0) {
+        throw new Error(
+          `irrigation-tile-card: group "${group.name}" must list at least one zone in \`zones\`.`
+        );
+      }
+
+      const members = group.zones.map((entry) => {
+        const key = typeof entry === 'string' ? entry : entry?.valve;
+        if (!key) {
+          throw new Error(
+            `irrigation-tile-card: group "${group.name}" has an entry with no \`valve\`.\n` +
+              `  Use a valve entity id or one of the zone names.`
+          );
+        }
+        const zone = byValve.get(key) || byName.get(key.toLowerCase());
+        if (!zone) {
+          throw new Error(
+            `irrigation-tile-card: group "${group.name}" references \`${key}\`, ` +
+              `which is not one of this card's zones.`
+          );
+        }
+        return zone.valve;
+      });
+
+      return {
+        name: group.name,
+        icon: group.icon || 'mdi:water-sync',
+        zones: members,
+        // The HA script that queues these zones and starts the controller.
+        script: group.script || null,
+        // Optional helper that is ON for the whole group run. When present the
+        // card knows exactly which group is active; without it the card has to
+        // infer (see _model).
+        running: group.running || null,
+      };
+    });
+
     this._config = {
       name: config.name || 'Irrigation',
       icon: config.icon || 'mdi:sprinkler-variant',
@@ -175,6 +223,7 @@ class IrrigationTileCard extends LitElement {
       skip: config.skip || null,
       showModes: config.show_modes !== false,
       showQueue: config.show_queue !== false,
+      groups,
       zones,
     };
     this._done = new Set();
@@ -184,7 +233,8 @@ class IrrigationTileCard extends LitElement {
   }
 
   getCardSize() {
-    return this._config?.showQueue === false ? 4 : 6;
+    const base = this._config?.showQueue === false ? 3 : 5;
+    return base + (this._config?.groups?.length ? 1 : 0);
   }
 
   getGridOptions() {
@@ -265,7 +315,6 @@ class IrrigationTileCard extends LitElement {
       mainOn && mainState?.last_changed
         ? this._now - new Date(mainState.last_changed).getTime()
         : 0;
-    const unmanaged = mainOn && !running && mainElapsedMs > UNMANAGED_GRACE_MS;
 
     // Reset completion tracking whenever the controller is fully idle.
     if (!mainOn) {
@@ -286,11 +335,59 @@ class IrrigationTileCard extends LitElement {
     const cycle = zones.filter((z) => z.enabled);
     const ordered = reverse ? [...cycle].reverse() : cycle;
 
+    // Which group is running?
+    //
+    // A group run is driven by `start_from_queue`, which turns auto-advance OFF
+    // — so unlike a full cycle it can't be identified by auto-advance alone.
+    //
+    // Precise case: the group declares a `running` helper, set by its script.
+    // Fallback: infer from "auto-advance off and the active valve belongs to
+    // this group". The fallback cannot tell a group run from tapping one of the
+    // group's zones by hand, so the running helper is worth wiring up.
+    const declaredGroup =
+      mainOn && !autoAdvance
+        ? (cfg.groups || []).find((group) => group.running && this._isOn(group.running)) || null
+        : null;
+
+    const activeGroup =
+      declaredGroup ||
+      (running && !autoAdvance
+        ? (cfg.groups || []).find((group) => group.zones.includes(running.valve)) || null
+        : null);
+
+    // A declared group can be mid-gap between zones with nothing active, which
+    // is a legitimate group run rather than an unmanaged valve.
+    const groupHoldsController =
+      !!declaredGroup && mainOn && !running;
+
+    // The controller can be running a valve this card doesn't list (disabled
+    // here but not in ESPHome, or deliberately left out). Detect it so the
+    // card doesn't claim to be idle or "Starting…" forever. Declared over
+    // anonymous valves: a valve running during a known group is expected.
+    const unmanaged =
+      mainOn &&
+      !running &&
+      !groupHoldsController &&
+      !activeGroup &&
+      mainElapsedMs > UNMANAGED_GRACE_MS;
+
     // `queue` drives the per-zone "next" badges and is kept unique.
     // `queueSeconds` accounts for the extra passes implied by `repeat`.
     let queue = [];
     let queueSeconds = 0;
-    if (running) {
+    let groupPosition = null;
+
+    if (activeGroup && running) {
+      // Group members run in the order the group lists them, and queued valves
+      // ignore their enable switches, so group order is authoritative here.
+      const idx = activeGroup.zones.indexOf(running.valve);
+      groupPosition = idx + 1;
+      queue = activeGroup.zones
+        .slice(idx + 1)
+        .map((valve) => zones.find((z) => z.valve === valve))
+        .filter(Boolean);
+      queueSeconds = queue.reduce((sum, z) => sum + z.total, 0);
+    } else if (running) {
       const idx = ordered.findIndex((z) => z.valve === running.valve);
       // A full cycle is only in progress when auto-advance is enabled;
       // switching a single valve on forces auto-advance off.
@@ -313,6 +410,11 @@ class IrrigationTileCard extends LitElement {
       unmanaged,
       mainElapsed: mainOn ? Math.max(0, mainElapsedMs / 1000) : 0,
       queue,
+      groups: cfg.groups || [],
+      activeGroup,
+      groupHoldsController,
+      groupPosition,
+      groupSize: activeGroup ? activeGroup.zones.length : 0,
       autoAdvance,
       reverse,
       queueEnabled,
@@ -373,6 +475,19 @@ class IrrigationTileCard extends LitElement {
     this._call('button', 'press', this._config.skip);
   }
 
+  /**
+   * Start a group.
+   *
+   * The ordering lives in the firmware queue, so the card can't drive it
+   * directly — it calls the HA script that queues each member zone and starts
+   * the controller. `script.turn_on` rather than `script.<name>` because the
+   * entity id is what the config declares.
+   */
+  _startGroup(group) {
+    if (!group?.script) return;
+    this._hass.callService('script', 'turn_on', { entity_id: group.script });
+  }
+
   _moreInfo(entityId) {
     if (!entityId) return;
     this.dispatchEvent(
@@ -401,6 +516,7 @@ class IrrigationTileCard extends LitElement {
           ${unavailable ? this._renderOffline() : ''}
           ${this._renderHeader(model)}
           ${this._renderHero(model)}
+          ${this._renderGroups(model)}
           ${this._config.showQueue ? this._renderQueue(model) : ''}
           ${this._config.showModes ? this._renderModes(model) : ''}
         </div>
@@ -417,11 +533,66 @@ class IrrigationTileCard extends LitElement {
     `;
   }
 
+  /**
+   * Group launchers — one button per configured group.
+   *
+   * Disabled while anything is watering: the group script clears the queue
+   * first, so starting one mid-cycle would silently discard the run in
+   * progress. Making the button inert is clearer than letting it do that.
+   */
+  _renderGroups(model) {
+    const groups = model.groups || [];
+    if (!groups.length) return '';
+
+    const busy = model.mainOn || !!model.running;
+
+    return html`
+      <section class="groups">
+        <div class="queue-head">
+          <span class="queue-title">Groups</span>
+        </div>
+        <div class="group-row">
+          ${groups.map((group) => {
+            const active = model.activeGroup?.name === group.name;
+            const stops = group.zones.filter((v) => this._isOn(v)).length;
+            const reason = !group.script
+              ? 'No script configured for this group'
+              : busy && !active
+                ? 'Stop the current run first'
+                : `Water ${group.zones.length} zones in sequence`;
+
+            return html`
+              <button
+                class="group ${active ? 'is-active' : ''}"
+                data-tooltip=${reason}
+                aria-label=${`${group.name} — ${reason}`}
+                ?disabled=${busy && !active}
+                @click=${() => (active ? this._stop() : this._startGroup(group))}
+              >
+                <ha-icon icon=${active ? 'mdi:stop' : group.icon}></ha-icon>
+                <span class="group-name">${group.name}</span>
+                <span class="group-meta">
+                  ${active
+                    ? 'stop'
+                    : stops
+                      ? `${stops}/${group.zones.length} on`
+                      : `${group.zones.length}`}
+                </span>
+              </button>
+            `;
+          })}
+        </div>
+      </section>
+    `;
+  }
+
   _renderHeader(model) {
     const runningLabel = model.running
-      ? model.autoAdvance
-        ? 'Cycle running'
-        : 'Single zone'
+      ? model.activeGroup
+        ? `Group: ${model.activeGroup.name}`
+        : model.autoAdvance
+          ? 'Cycle running'
+          : 'Single zone'
       : model.unmanaged
         ? 'Other zone active'
         : model.mainOn
@@ -490,6 +661,13 @@ class IrrigationTileCard extends LitElement {
             <div class="hero-zone">
               <ha-icon icon=${zone.icon}></ha-icon>
               <span>${zone.name}</span>
+              ${model.activeGroup
+                ? html`
+                    <span class="group-pos" title=${model.activeGroup.name}>
+                      ${model.groupPosition}/${model.groupSize}
+                    </span>
+                  `
+                : ''}
             </div>
             <div class="hero-row">
               <span class="muted">${fmtDuration(zone.total)}</span>
@@ -580,7 +758,8 @@ class IrrigationTileCard extends LitElement {
     // 1-based position in the queue, so the list can show "next", "2nd", "3rd"…
     const queueRank = new Map();
     model.queue.forEach((zone, index) => queueRank.set(zone.valve, index + 1));
-    const showHeader = model.running && model.autoAdvance;
+    // A group run has a real queue too, even though auto-advance is off.
+    const showHeader = model.running && (model.autoAdvance || model.activeGroup);
 
     return html`
       <section class="queue">
@@ -604,12 +783,16 @@ class IrrigationTileCard extends LitElement {
     const rank = queueRank.get(zone.valve) || 0;
     const isQueued = rank > 0;
     const isDone = model.done.has(zone.valve) && !zone.running;
+    // A zone with its enable switch off is "excluded" from a full cycle, but a
+    // queued valve runs regardless — and a group run is queue-driven. Striking
+    // it through while it's actually running or next would be a lie.
+    const isExcluded = !zone.enabled && !isQueued && !zone.running;
     const cls = [
       'zone',
       zone.running ? 'running' : '',
       isDone ? 'done' : '',
       isQueued ? 'queued' : '',
-      !zone.enabled ? 'excluded' : '',
+      isExcluded ? 'excluded' : '',
       !zone.available ? 'unavailable' : '',
     ]
       .filter(Boolean)
@@ -620,7 +803,7 @@ class IrrigationTileCard extends LitElement {
     else if (isDone) status = 'done';
     else if (rank === 1) status = 'next';
     else if (rank > 1) status = ordinal(rank);
-    else if (!zone.enabled) status = 'skipped';
+    else if (isExcluded) status = 'skipped';
     else status = '';
 
     const statusIcon = zone.running
@@ -631,7 +814,7 @@ class IrrigationTileCard extends LitElement {
           ? 'mdi:skip-next-outline'
           : rank > 1
             ? 'mdi:clock-outline'
-            : !zone.enabled
+            : isExcluded
               ? 'mdi:minus-circle-outline'
               : 'mdi:circle-outline';
 
@@ -1305,6 +1488,135 @@ class IrrigationTileCard extends LitElement {
     .zone.unavailable {
       opacity: 0.4;
       pointer-events: none;
+    }
+
+    /* ------------------------------ groups ----------------------------- */
+
+    .groups {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .group-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 11px 7px 9px;
+      border: 1px solid color-mix(in srgb, var(--primary-color) 22%, transparent);
+      border-radius: 10px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--primary-color);
+      background: color-mix(in srgb, var(--primary-color) 8%, transparent);
+      transition: background 0.2s, border-color 0.2s, opacity 0.2s;
+      position: relative;
+    }
+
+    .group:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--primary-color) 16%, transparent);
+    }
+
+    .group:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    .group ha-icon {
+      --mdc-icon-size: 15px;
+      flex: none;
+    }
+
+    .group-name {
+      white-space: nowrap;
+    }
+
+    .group-meta {
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--secondary-text-color);
+      background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+    }
+
+    /* Running this group: make it the obvious way to stop. */
+    .group.is-active {
+      color: var(--error-color, #db4437);
+      border-color: color-mix(in srgb, var(--error-color, #db4437) 30%, transparent);
+      background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent);
+    }
+
+    .group:disabled {
+      cursor: not-allowed;
+      opacity: 0.45;
+      border-color: var(--divider-color, rgba(0, 0, 0, 0.12));
+      color: var(--secondary-text-color);
+      background: color-mix(in srgb, var(--secondary-text-color) 7%, transparent);
+    }
+
+    /* Reuse the chip tooltip, anchored above the button. */
+    .group::after {
+      content: attr(data-tooltip);
+      position: absolute;
+      bottom: calc(100% + 8px);
+      left: 0;
+      z-index: 10;
+      width: max-content;
+      max-width: 210px;
+      white-space: normal;
+      text-align: left;
+      padding: 6px 9px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--primary-text-color);
+      background: color-mix(
+        in srgb,
+        var(--card-background-color, #fff) 80%,
+        var(--primary-text-color)
+      );
+      border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transform: translateY(2px);
+      pointer-events: none;
+      transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+
+    .group:hover::after,
+    .group:focus-visible::after {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (hover: none) {
+      .group::after {
+        display: none;
+      }
+    }
+
+    /* Position pill in the hero, e.g. "1/2" during a group run. */
+    .group-pos {
+      margin-left: auto;
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--primary-color);
+      background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+      flex: none;
     }
 
     /* ------------------------------ modes ------------------------------ */

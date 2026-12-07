@@ -112,7 +112,7 @@ const ZONES = [
 ];
 
 /* ---- mock hass ------------------------------------------------------- */
-function makeHass({ running = null, autoAdvance = false, elapsed = 0, durations = 900 }) {
+function makeHass({ running = null, autoAdvance = false, elapsed = 0, durations = 900, gardensRunning = false }) {
   const now = Date.now();
   const st = {};
   const put = (id, state, attributes = {}, changedAt = now) => {
@@ -132,6 +132,7 @@ function makeHass({ running = null, autoAdvance = false, elapsed = 0, durations 
   put('number.waternator_5000_irrigation_multiplier', '1.0', { min: 0, max: 10, step: 0.1 });
   put('number.waternator_5000_irrigation_repeat', '0', { min: 0, max: 10, step: 1 });
   put('button.waternator_5000_skip_zone', String(now / 1000), { device_class: 'restart' });
+  put('input_boolean.gardens_running', gardensRunning ? 'on' : 'off', {});
 
   for (const z of ZONES) {
     const isRunning = running && z.valve === `switch.${running}`;
@@ -152,6 +153,16 @@ const CONFIG = {
   multiplier: 'number.waternator_5000_irrigation_multiplier',
   repeat: 'number.waternator_5000_irrigation_repeat',
   skip: 'button.waternator_5000_skip_zone',
+  // The Gardens group from examples/ha-zone-groups.yaml.
+  groups: [
+    {
+      name: 'Gardens',
+      icon: 'mdi:flower',
+      zones: ['switch.outside_waternator_5000_front_garden_west_side', 'switch.waternator_5000_back_garden'],
+      script: 'script.water_gardens',
+      running: 'input_boolean.gardens_running',
+    },
+  ],
   zones: ZONES.map(({ name, icon, valve, duration, enabled }) => ({ name, icon, valve, duration, enabled })),
 };
 
@@ -179,12 +190,45 @@ card.setConfig(CONFIG);
 if (scene === 'idle') {
   card.hass = makeHass({});
 } else if (scene === 'single') {
-  card.hass = makeHass({ running: 'waternator_5000_back_garden', autoAdvance: false, elapsed: 252, durations: 900 });
+  // A zone that is NOT a group member, so this is unambiguously a single-zone
+  // run rather than a group inferred from membership.
+  card.hass = makeHass({ running: 'waternator_5000_front_lawn', autoAdvance: false, elapsed: 252, durations: 900 });
 } else if (scene === 'unmanaged') {
   // The controller is running Deck Misters, which this card's config omits.
   card.hass = makeHass({ running: 'waternator_5000_deck_misters', autoAdvance: true, elapsed: 640, durations: 900 });
   // Drop Deck Misters from the card's zone list, as the real config does.
   card.setConfig({ ...CONFIG, zones: CONFIG.zones.filter((z) => !z.valve.includes('deck_misters')) });
+} else if (scene === 'group') {
+  // Group run, first member active. start_from_queue forces auto-advance OFF,
+  // so the declared `running` helper is what identifies it.
+  card.hass = makeHass({
+    running: 'outside_waternator_5000_front_garden_west_side',
+    autoAdvance: false,
+    elapsed: 300,
+    durations: 900,
+    gardensRunning: true,
+  });
+} else if (scene === 'group-last') {
+  // Last member of the group — nothing left to queue.
+  card.hass = makeHass({
+    running: 'waternator_5000_back_garden',
+    autoAdvance: false,
+    elapsed: 252,
+    durations: 900,
+    gardensRunning: true,
+  });
+} else if (scene === 'inferred') {
+  // No `running` helper: the card falls back to inferring a group from
+  // "auto-advance off + valve is a member". Documented limitation.
+  card.hass = makeHass({
+    running: 'waternator_5000_back_garden',
+    autoAdvance: false,
+    elapsed: 252,
+    durations: 900,
+    gardensRunning: false,
+  });
+} else if (scene === 'group-idle') {
+  card.hass = makeHass({});
 } else {
   // Mid-cycle: the first zone has already finished, the second is running.
   card.hass = makeHass({ running: 'outside_waternator_5000_front_garden_west_side', autoAdvance: true, elapsed: 900, durations: 900 });
