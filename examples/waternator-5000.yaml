@@ -15,6 +15,10 @@ type: custom:irrigation-tile-card
 name: Irrigation
 icon: mdi:sprinkler-variant
 
+# ESPHome node name. Lets the card drive the controller's queue actions
+# directly, so groups need no Home Assistant script.
+prefix: waternator_5000
+
 # Controller switches and numbers
 main: switch.waternator_5000_irrigation
 auto_advance: switch.waternator_5000_irrigation_auto_advance
@@ -29,15 +33,17 @@ repeat: number.waternator_5000_irrigation_repeat
 skip: button.waternator_5000_irrigation_skip_zone
 
 # Optional: sequential zone groups, shown as buttons in the tile.
-# Requires the script, input_boolean and automation from
-# examples/ha-zone-groups.yaml.
+# With `prefix:` set, the card drives the queue itself -- no script needed.
+# `valve_index` is the 0-based position in the ESPHome `valves:` list, and
+# defaults to the zone's position here, which matches this config.
 groups:
   - name: Gardens
     icon: mdi:flower
     zones:
       - switch.outside_waternator_5000_front_garden_west_side
       - switch.waternator_5000_back_garden
-    script: script.water_gardens
+    # Optional: a helper that is ON for the whole run, so the card can tell a
+    # group run apart from tapping one of its zones by hand.
     running: input_boolean.gardens_running
 
 zones:

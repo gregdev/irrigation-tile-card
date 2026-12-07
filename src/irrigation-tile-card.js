@@ -160,6 +160,13 @@ class IrrigationTileCard extends LitElement {
         duration: zone.duration || valve.replace(/^switch\./, 'number.') + '_run_duration',
         enabled: zone.enabled || null,
         icon: zone.icon || 'mdi:water',
+        // 0-based position in the ESPHome `valves:` list, needed to drive the
+        // controller's queue actions. Defaults to the position in `zones:`,
+        // which matches whenever those two lists are in the same order.
+        valveIndex:
+          Number.isInteger(zone.valve_index) && zone.valve_index >= 0
+            ? zone.valve_index
+            : index,
       };
     });
 
@@ -195,18 +202,21 @@ class IrrigationTileCard extends LitElement {
               `which is not one of this card's zones.`
           );
         }
-        return zone.valve;
+        return zone;
       });
 
       return {
         name: group.name,
         icon: group.icon || 'mdi:water-sync',
-        zones: members,
-        // The HA script that queues these zones and starts the controller.
+        // Full zone objects: the queue path needs each member's valve index.
+        members,
+        zones: members.map((zone) => zone.valve),
+        // Optional: an HA script that runs the group. When absent the card
+        // drives the ESPHome queue actions itself.
         script: group.script || null,
-        // Optional helper that is ON for the whole group run. When present the
-        // card knows exactly which group is active; without it the card has to
-        // infer (see _model).
+        // Optional helper that is ON for the whole group run. When present
+        // the card knows exactly which group is active; without it the card
+        // has to infer (see _model).
         running: group.running || null,
       };
     });
@@ -214,6 +224,9 @@ class IrrigationTileCard extends LitElement {
     this._config = {
       name: config.name || 'Irrigation',
       icon: config.icon || 'mdi:sprinkler-variant',
+      // ESPHome device name, used to target its actions when a group has no
+      // script. Defaults to nothing so a script-based setup needs no change.
+      prefix: config.prefix || null,
       main: config.main || null,
       autoAdvance: config.auto_advance || null,
       reverse: config.reverse || null,
@@ -478,14 +491,81 @@ class IrrigationTileCard extends LitElement {
   /**
    * Start a group.
    *
-   * The ordering lives in the firmware queue, so the card can't drive it
-   * directly — it calls the HA script that queues each member zone and starts
-   * the controller. `script.turn_on` rather than `script.<name>` because the
-   * entity id is what the config declares.
+   * Preferred: drive the controller directly through the queue actions
+   * exposed by the ESPHome config (`examples/esphome-actions.yaml`). That needs
+   * no HA-side scripting at all — the card sequence is:
+   *   clear_queue -> queue_zone x N -> start_queue
+   *
+   * Fallback: if the group names a `script:`, call it instead. That keeps
+   * older configs working and lets someone put extra logic around the run.
+   *
+   * `script.turn_on` rather than `script.<name>` because the entity id is what
+   * the config declares.
    */
   _startGroup(group) {
-    if (!group?.script) return;
-    this._hass.callService('script', 'turn_on', { entity_id: group.script });
+    if (!group) return;
+    if (group.script) {
+      this._hass.callService('script', 'turn_on', { entity_id: group.script });
+      return;
+    }
+    if (!this._canDriveQueue(group)) return;
+
+    const { prefix } = this._config;
+    // ESPHome exposes user-defined actions as esphome.<node_name>_<action> --
+    // the node name is part of the service name, not a target.
+    const call = (action, data) =>
+      this._hass.callService('esphome', `${prefix}_${action}`, data || {});
+
+    call('clear_queue');
+    for (const zone of group.members) {
+      if (zone.valveIndex === null) continue;
+      call('queue_zone', { valve: zone.valveIndex });
+    }
+    call('start_queue');
+  }
+
+  /**
+   * True when this group can be driven without a script: it declares no
+   * script, has a device prefix, every member has a valve index, and those
+   * actions actually exist in Home Assistant.
+   */
+  _canDriveQueue(group) {
+    if (group.script) return true;
+    const { prefix } = this._config;
+    if (!prefix) return false;
+    if (group.members.some((zone) => zone.valveIndex === null)) return false;
+    return this._hasEsphomeActions();
+  }
+
+  /**
+   * Does Home Assistant know the queue actions for this device?
+   *
+   * Checked rather than assumed: without the ESPHome `api: actions:` block the
+   * services simply don't exist, and calling one fails with a message the card
+   * can't surface. Better to disable the button and say why.
+   */
+  _hasEsphomeActions() {
+    const services = this._hass?.services?.esphome;
+    const prefix = this._config?.prefix;
+    if (!services || !prefix) return false;
+    return ['clear_queue', 'queue_zone', 'start_queue'].every(
+      (action) => !!services[`${prefix}_${action}`]
+    );
+  }
+
+  _groupUnavailableReason(group) {
+    if (group.script) return null;
+    if (!this._config.prefix) {
+      return 'Set `prefix:` to the ESPHome node name to drive the queue directly';
+    }
+    const missing = group.members.filter((zone) => zone.valveIndex === null);
+    if (missing.length) {
+      return `Set \`valve_index\` for: ${missing.map((z) => z.name).join(', ')}`;
+    }
+    if (!this._hasEsphomeActions()) {
+      return 'Queue actions not found — flash the ESPHome `api: actions:` block';
+    }
+    return null;
   }
 
   _moreInfo(entityId) {
@@ -555,17 +635,18 @@ class IrrigationTileCard extends LitElement {
           ${groups.map((group) => {
             const active = model.activeGroup?.name === group.name;
             const stops = group.zones.filter((v) => this._isOn(v)).length;
-            const canStart = !!group.script;
-            const reason = !canStart
-              ? 'No script configured for this group'
+            const unavailable = this._groupUnavailableReason(group);
+            const reason = unavailable
+              ? unavailable
               : busy && !active
                 ? 'Stop the current run first'
                 : `Water ${group.zones.length} zones in sequence`;
 
-            // Active is always clickable (it stops). Otherwise a group with no
-            // script, or one pressed while something else waters, is inert --
-            // so disable it rather than offering a click that does nothing.
-            const disabled = !active && (!canStart || busy);
+            // Active is always clickable (it stops). Otherwise a group whose
+            // prerequisites are missing, or one pressed while something else
+            // waters, is inert -- so disable it rather than offering a click
+            // that does nothing.
+            const disabled = !active && (!!unavailable || busy);
 
             return html`
               <button

@@ -116,6 +116,7 @@ valves).
 | `multiplier` | — | Shown as a chip, and applied to durations |
 | `repeat` | — | Shown as a chip, and included in total time |
 | `skip` | — | A button entity that triggers `sprinkler.next_valve` |
+| `prefix` | — | ESPHome node name; required for `groups` without a script |
 | `groups` | `[]` | Optional list of sequential zone groups — see [Zone groups](#zone-groups) |
 
 ### Zone options
@@ -183,23 +184,20 @@ script:
 Queued zones run for their own configured duration × multiplier. Queued valves ignore the
 enable switches, so this works even with every zone disabled.
 
-### Zone groups
-
-To turn that into a reusable on/off entity — e.g. a "Gardens" group that waters its member
-zones in sequence — wrap the script in a template switch. A full worked example, with notes on
-why HA's own Group helper is wrong for this, is in
-[`examples/ha-zone-groups.yaml`](examples/ha-zone-groups.yaml).
-
 **Do not use HA's `group:` domain or the Group helper for watering zones.** They switch every
 member on *at once*, which opens all the valves simultaneously — halving pressure to each zone
 and doubling flow through a shared master relay. It appears to work while watering badly.
 
-#### Showing groups in the card
+### Zone groups
 
-Add a `groups:` list and the card renders one button per group, and understands a group run:
+A group waters its member zones **one after another**. Add a `groups:` list and the card renders
+one button per group — no Home Assistant script, no helpers, nothing to paste into YAML:
 
 ```yaml
 type: custom:irrigation-tile-card
+# ESPHome node name, so the card can call the controller's queue actions
+prefix: my_controller
+
 # ... the usual config ...
 
 groups:
@@ -208,16 +206,43 @@ groups:
     zones:                       # valve entity ids, or zone names
       - switch.my_controller_front_garden_west_side
       - switch.my_controller_back_garden
-    script: script.water_gardens  # the script from the example above
     running: input_boolean.gardens_running   # optional, see below
 ```
 
 | Key | Required | Notes |
 | --- | --- | --- |
+| `prefix` | for groups | ESPHome **node name** (`esphome: name:`), not the friendly name. Actions appear in HA as `esphome.<node_name>_<action>` |
 | `name` | ✅ | Button label |
 | `zones` | ✅ | Members, in watering order. Accepts valve entity ids or zone `name`s; unknown members are rejected so typos fail loudly |
-| `script` | | The script that queues and starts. **Without it the button renders disabled** with a "No script configured" tooltip, so the card is safe to configure before the script exists |
 | `running` | | A helper that is ON for the whole group run — see below |
+| `script` | | Optional escape hatch: if set, the card calls this script instead of driving the queue itself |
+
+Tapping the button runs `clear_queue` → `queue_zone` per member → `start_queue`, so the
+controller waters them in sequence and stops at the end. This needs the `api: actions:` block
+from [`examples/esphome-actions.yaml`](examples/esphome-actions.yaml) flashed to the device.
+
+**`valve_index`.** Each zone needs its 0-based position in the ESPHome `valves:` list, because
+that's how the queue actions address a valve. It defaults to the zone's position in the card's
+`zones:` list, which is correct whenever the two lists are in the same order. If they differ, set
+it explicitly:
+
+```yaml
+zones:
+  - name: Front Lawn
+    valve: switch.my_controller_front_lawn
+    valve_index: 1          # position in the ESPHome `valves:` list
+```
+
+Getting this wrong waters the wrong zone, so the card disables the button and says which zones are
+missing an index rather than guessing.
+
+**If the card can't run a group** it disables the button and the tooltip explains why:
+
+| Tooltip | Cause |
+| --- | --- |
+| `Set prefix:` … | No `prefix:` configured |
+| `Set valve_index for: …` | Those zones have no usable position |
+| `Queue actions not found — flash …` | The ESPHome `api: actions:` block isn't flashed |
 
 While a group runs the card shows **"Group: <name>"**, a position pill in the hero
 (`1/2`), and the remaining members as `next` / `2nd` in the zone list. Group buttons are
@@ -231,8 +256,9 @@ disabled while anything else is watering, since starting one clears the queue.
 auto-advance **off** — the same state as tapping a single zone. Without a helper, the card can
 only *infer* a group from "auto-advance is off and the active valve is a member", so tapping one
 of the group's zones by hand is indistinguishable from a group run and is reported as one. Set
-`running:` to the helper the script turns on and the card becomes exact. The example includes
-the `input_boolean` and an automation that clears it when the controller stops.
+`running:` to a helper that is on for the duration and the card becomes exact;
+[`examples/ha-zone-groups.yaml`](examples/ha-zone-groups.yaml) includes the `input_boolean` and
+the automation that clears it when the controller stops.
 
 A group run is driven by `start_from_queue`, which forces auto-advance off. The card only draws
 its queue when auto-advance is on, so during a group run it reports **"Single zone"** and shows

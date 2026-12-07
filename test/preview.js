@@ -113,6 +113,7 @@ const ZONES = [
 
 /* ---- mock hass ------------------------------------------------------- */
 function makeHass({ running = null, autoAdvance = false, elapsed = 0, durations = 900, gardensRunning = false }) {
+  const calls = [];
   const now = Date.now();
   const st = {};
   const put = (id, state, attributes = {}, changedAt = now) => {
@@ -140,7 +141,25 @@ function makeHass({ running = null, autoAdvance = false, elapsed = 0, durations 
     put(z.duration, String(durations), { unit_of_measurement: 's', min: 1, max: 86400 });
     put(z.enabled, z.on ? 'on' : 'off', {});
   }
-  return { states: st, callService: () => {}, config: {}, callWS: async () => [] };
+  return {
+    states: st,
+    callService: (...args) => calls.push(args),
+    config: {},
+    callWS: async () => [],
+    // Populated so the card can detect the ESPHome queue actions. ESPHome
+    // exposes them as esphome.<node_name>_<action>.
+    services: {
+      esphome: {
+        waternator_5000_clear_queue: {},
+        waternator_5000_queue_zone: { fields: { valve: {} } },
+        waternator_5000_start_queue: {},
+        waternator_5000_start_zone: { fields: { valve: {} } },
+        waternator_5000_next_zone: {},
+        waternator_5000_previous_zone: {},
+        waternator_5000_stop_all: {},
+      },
+    },
+  };
 }
 
 const CONFIG = {
@@ -152,6 +171,8 @@ const CONFIG = {
   queue_enable: 'switch.waternator_5000_irrigation_queue_enable',
   multiplier: 'number.waternator_5000_irrigation_multiplier',
   repeat: 'number.waternator_5000_irrigation_repeat',
+  // ESPHome device name, needed for the direct-queue group path.
+  prefix: 'waternator_5000',
   skip: 'button.waternator_5000_skip_zone',
   // The Gardens group from examples/ha-zone-groups.yaml.
   groups: [
@@ -187,7 +208,19 @@ document.documentElement.dataset.theme = params.get('theme') || 'dark';
 const card = document.createElement('irrigation-tile-card');
 card.setConfig(CONFIG);
 
-if (scene === 'idle') {
+// A direct-queue config: no `script:`, so the card drives the ESPHome actions.
+const NO_SCRIPT = {
+  ...CONFIG,
+  groups: [{ name: 'Gardens', icon: 'mdi:flower', zones: CONFIG.groups[0].zones }],
+};
+
+if (scene === 'queue-missing-actions') {
+  // Flash not done: the ESPHome actions don't exist yet.
+  card.setConfig(NO_SCRIPT);
+  const h = makeHass({});
+  h.services = {};
+  card.hass = h;
+} else if (scene === 'idle') {
   card.hass = makeHass({});
 } else if (scene === 'single') {
   // A zone that is NOT a group member, so this is unambiguously a single-zone

@@ -7,13 +7,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Zone groups.** A `groups:` list renders one button per group in the tile; tapping it runs
-  the group's script, which queues each member zone so they water one after another.
+- **Zone groups.** A `groups:` list renders one button per group in the tile. With `prefix:`
+  set to the ESPHome node name the card drives the controller's queue directly
+  (`clear_queue` → `queue_zone` per member → `start_queue`), so groups need no Home Assistant
+  script, helper or automation. A `script:` per group remains supported as an escape hatch.
 - Group runs are described properly: "Group: <name>" in the header, an `n/m` position pill in
   the hero, and the remaining members shown as `next` / `2nd` in the zone list.
 - Optional `running:` helper per group. Without it the card infers a group run from
   "auto-advance off and the active valve is a member", which cannot tell a group run from
   tapping one of its zones by hand.
+- The card disables a group button and explains why when it can't run: no `prefix:`, zones
+  missing a usable `valve_index`, or the ESPHome `api: actions:` block not flashed.
 - **Tooltips** on the Auto, Reverse, Queue, Multiplier and Repeat chips, showing what each does
   and its current state. Anchored to grow inward so they can't be clipped by the card edge, and
   suppressed on touch where they would stick after a tap.

@@ -1,11 +1,16 @@
 # Home Assistant: zone groups that water sequentially
 #
+# OPTIONAL. The card can drive the queue itself -- set `prefix:` and add a
+# `groups:` list and you need nothing from this file. Keep this if you want
+# the sequence to exist as a Home Assistant script entity, e.g. so it can be
+# triggered from an automation or edited in the UI.
+#
 # A "Gardens" group containing Front Garden / West Side and Back Garden.
 # Turning it on waters each zone in turn, for each zone's own configured
 # duration x multiplier, then stops.
 #
 # Requires the queue actions from examples/esphome-actions.yaml to be flashed
-# to the device (esphome.<device>_clear_queue / _queue_zone / _start_queue /
+# to the device (esphome.<node_name>_clear_queue / _queue_zone / _start_queue /
 # _stop_all).
 #
 # ---------------------------------------------------------------------------
