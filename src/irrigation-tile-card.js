@@ -670,14 +670,40 @@ class IrrigationTileCard extends LitElement {
   _renderModes(model) {
     const chips = [];
     if (this._config.autoAdvance) {
-      chips.push(this._chip('mdi:skip-next-outline', 'Auto', model.autoAdvance, this._config.autoAdvance));
+      chips.push(
+        this._chip(
+          'mdi:skip-next-outline',
+          'Auto',
+          model.autoAdvance,
+          this._config.autoAdvance,
+          `Auto-advance: ${model.autoAdvance ? 'on' : 'off'} — water the next zone on its own`
+        )
+      );
     }
     if (this._config.reverse) {
-      chips.push(this._chip('mdi:swap-horizontal', 'Reverse', model.reverse, this._config.reverse));
+      chips.push(
+        this._chip(
+          'mdi:swap-horizontal',
+          'Reverse',
+          model.reverse,
+          this._config.reverse,
+          `Reverse order: ${model.reverse ? 'on' : 'off'} — water zones last to first`
+        )
+      );
     }
     if (this._config.queueEnable) {
-      chips.push(this._chip('mdi:playlist-play', 'Queue', model.queueEnabled, this._config.queueEnable));
+      chips.push(
+        this._chip(
+          'mdi:playlist-play',
+          'Queue',
+          model.queueEnabled,
+          this._config.queueEnable,
+          `Queue: ${model.queueEnabled ? 'on' : 'off'} — run queued zones before the cycle`
+        )
+      );
     }
+
+    const multiplierValue = model.multiplier.toFixed(1);
 
     return html`
       <footer class="modes">
@@ -685,15 +711,25 @@ class IrrigationTileCard extends LitElement {
         <div class="chips meta">
           ${this._config.multiplier
             ? html`
-                <button class="chip value" @click=${() => this._moreInfo(this._config.multiplier)}>
+                <button
+                  class="chip value"
+                  data-tooltip="Multiplier — scales every zone's run duration"
+                  aria-label="Multiplier ${multiplierValue}× — scales every zone's run duration"
+                  @click=${() => this._moreInfo(this._config.multiplier)}
+                >
                   <ha-icon icon="mdi:percent"></ha-icon>
-                  <span>${model.multiplier.toFixed(1)}×</span>
+                  <span>${multiplierValue}×</span>
                 </button>
               `
             : ''}
           ${this._config.repeat
             ? html`
-                <button class="chip value" @click=${() => this._moreInfo(this._config.repeat)}>
+                <button
+                  class="chip value"
+                  data-tooltip="Repeat — extra full passes after the first"
+                  aria-label="Repeat ${model.repeat > 0 ? `×${model.repeat + 1} total passes` : 'off'} — extra full passes after the first"
+                  @click=${() => this._moreInfo(this._config.repeat)}
+                >
                   <ha-icon icon="mdi:repeat"></ha-icon>
                   <span>${model.repeat > 0 ? `×${model.repeat + 1}` : 'off'}</span>
                 </button>
@@ -704,12 +740,14 @@ class IrrigationTileCard extends LitElement {
     `;
   }
 
-  _chip(icon, label, active, entityId) {
+  _chip(icon, label, active, entityId, tooltip) {
     return html`
       <button
         class="chip ${active ? 'on' : ''}"
+        data-tooltip=${tooltip}
         @click=${() => this._toggle('switch', entityId)}
         aria-pressed=${active ? 'true' : 'false'}
+        aria-label=${tooltip}
       >
         <ha-icon icon=${icon}></ha-icon>
         <span>${label}</span>
@@ -1304,6 +1342,79 @@ class IrrigationTileCard extends LitElement {
       background: color-mix(in srgb, var(--secondary-text-color) 9%, transparent);
       transition: background 0.2s, color 0.2s;
       white-space: nowrap;
+      /* Tooltip positioning context. */
+      position: relative;
+    }
+
+    /* ---- tooltips ----
+     * Sits above the chip so it stays inside the card, which clips overflow.
+     * Anchored to grow inward (left group to the right, right group to the
+     * left) so a bubble near a card edge can never be cut off.
+     */
+    .chip::after {
+      content: attr(data-tooltip);
+      position: absolute;
+      bottom: calc(100% + 8px);
+      left: 0;
+      z-index: 10;
+
+      /* max-content so it wraps only when genuinely long, and grows away
+         from the anchored edge. */
+      width: max-content;
+      max-width: 210px;
+      white-space: normal;
+      text-align: left;
+
+      padding: 6px 9px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.35;
+      letter-spacing: 0;
+      text-transform: none;
+
+      color: var(--primary-text-color);
+      /* Elevate against the card: --card-background-color alone matches the
+         card surface, leaving only a border to read the bubble by. */
+      background: color-mix(
+        in srgb,
+        var(--card-background-color, #fff) 80%,
+        var(--primary-text-color)
+      );
+      border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+
+      opacity: 0;
+      transform: translateY(2px);
+      pointer-events: none;
+      transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+
+    /* The right-hand group grows leftwards so it can't overflow the card. */
+    .chips.meta > .chip::after {
+      left: auto;
+      right: 0;
+      text-align: right;
+    }
+
+    .chip:hover::after,
+    .chip:focus-visible::after {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Tooltips are a mouse/keyboard affordance; on touch they'd stick after a
+       tap, so rely on the aria-label there instead. */
+    @media (hover: none) {
+      .chip::after {
+        display: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .chip::after {
+        transition: none;
+      }
     }
 
     .chip ha-icon {
