@@ -216,7 +216,7 @@ groups:
 | --- | --- | --- |
 | `name` | ✅ | Button label |
 | `zones` | ✅ | Members, in watering order. Accepts valve entity ids or zone `name`s; unknown members are rejected so typos fail loudly |
-| `script` | | The script that queues and starts. Without it the button is inert |
+| `script` | | The script that queues and starts. **Without it the button renders disabled** with a "No script configured" tooltip, so the card is safe to configure before the script exists |
 | `running` | | A helper that is ON for the whole group run — see below |
 
 While a group runs the card shows **"Group: <name>"**, a position pill in the hero

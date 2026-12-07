@@ -555,18 +555,24 @@ class IrrigationTileCard extends LitElement {
           ${groups.map((group) => {
             const active = model.activeGroup?.name === group.name;
             const stops = group.zones.filter((v) => this._isOn(v)).length;
-            const reason = !group.script
+            const canStart = !!group.script;
+            const reason = !canStart
               ? 'No script configured for this group'
               : busy && !active
                 ? 'Stop the current run first'
                 : `Water ${group.zones.length} zones in sequence`;
+
+            // Active is always clickable (it stops). Otherwise a group with no
+            // script, or one pressed while something else waters, is inert --
+            // so disable it rather than offering a click that does nothing.
+            const disabled = !active && (!canStart || busy);
 
             return html`
               <button
                 class="group ${active ? 'is-active' : ''}"
                 data-tooltip=${reason}
                 aria-label=${`${group.name} — ${reason}`}
-                ?disabled=${busy && !active}
+                ?disabled=${disabled}
                 @click=${() => (active ? this._stop() : this._startGroup(group))}
               >
                 <ha-icon icon=${active ? 'mdi:stop' : group.icon}></ha-icon>

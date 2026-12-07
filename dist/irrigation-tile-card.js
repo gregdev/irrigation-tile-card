@@ -23,12 +23,12 @@ var Le=Object.defineProperty;var Ie=(i,e,t)=>e in i?Le(i,e,{enumerable:!0,config
           <span class="queue-title">Groups</span>
         </div>
         <div class="group-row">
-          ${t.map(r=>{let s=e.activeGroup?.name===r.name,o=r.zones.filter(a=>this._isOn(a)).length,l=r.script?n&&!s?"Stop the current run first":`Water ${r.zones.length} zones in sequence`:"No script configured for this group";return h`
+          ${t.map(r=>{let s=e.activeGroup?.name===r.name,o=r.zones.filter(d=>this._isOn(d)).length,l=!!r.script,a=l?n&&!s?"Stop the current run first":`Water ${r.zones.length} zones in sequence`:"No script configured for this group",c=!s&&(!l||n);return h`
               <button
                 class="group ${s?"is-active":""}"
-                data-tooltip=${l}
-                aria-label=${`${r.name} \u2014 ${l}`}
-                ?disabled=${n&&!s}
+                data-tooltip=${a}
+                aria-label=${`${r.name} \u2014 ${a}`}
+                ?disabled=${c}
                 @click=${()=>s?this._stop():this._startGroup(r)}
               >
                 <ha-icon icon=${s?"mdi:stop":r.icon}></ha-icon>
