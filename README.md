@@ -182,6 +182,21 @@ script:
 Queued zones run for their own configured duration × multiplier. Queued valves ignore the
 enable switches, so this works even with every zone disabled.
 
+### Zone groups
+
+To turn that into a reusable on/off entity — e.g. a "Gardens" group that waters its member
+zones in sequence — wrap the script in a template switch. A full worked example, with notes on
+why HA's own Group helper is wrong for this, is in
+[`examples/ha-zone-groups.yaml`](examples/ha-zone-groups.yaml).
+
+**Do not use HA's `group:` domain or the Group helper for watering zones.** They switch every
+member on *at once*, which opens all the valves simultaneously — halving pressure to each zone
+and doubling flow through a shared master relay. It appears to work while watering badly.
+
+A group run is driven by `start_from_queue`, which forces auto-advance off. The card only draws
+its queue when auto-advance is on, so during a group run it reports **"Single zone"** and shows
+no upcoming zones. The zones still water in sequence; only the card's description is incomplete.
+
 > **Careful:** a full cycle with *no* zones enabled doesn't do nothing — the firmware
 > auto-enables and runs **every** valve. Never leave all the enable switches off and press Start
 > expecting a no-op.

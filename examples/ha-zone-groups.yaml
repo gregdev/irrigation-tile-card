@@ -1,0 +1,129 @@
+# Home Assistant: zone groups that water sequentially
+#
+# A "Gardens" group containing Front Garden / West Side and Back Garden.
+# Turning it on waters each zone in turn, for each zone's own configured
+# duration x multiplier, then stops.
+#
+# Requires the queue actions from examples/esphome-actions.yaml to be flashed
+# to the device (esphome.<device>_clear_queue / _queue_zone / _start_queue /
+# _stop_all).
+#
+# ---------------------------------------------------------------------------
+# Why this is a script and not HA's Group helper
+# ---------------------------------------------------------------------------
+# A Home Assistant `group:` (or the Group helper) switches ALL members on at
+# the same time. That would open both valves simultaneously, halving the
+# pressure to each zone -- and on a shared master relay, doubling the flow
+# through it. It looks like it works but waters badly.
+#
+# The ESPHome sprinkler controller has a queue for exactly this: valves are
+# run one after another. These actions drive that queue.
+#
+# ---------------------------------------------------------------------------
+# Why `start_from_queue` advances between zones
+# ---------------------------------------------------------------------------
+# From the sprinkler docs, on auto-advance-switch:
+#   "When turned off, the sprinkler controller will shut down after the
+#    active valve's run_duration is reached (unless there are valves in the
+#    queue ...)"
+#
+# `start_from_queue` turns auto-advance off and runs only queued valves, so
+# the "unless there are valves in the queue" clause is what carries it from
+# zone to zone. `queue_enable` does NOT need to be on -- that switch governs
+# precedence when a full cycle and a queue are both in play, which they aren't
+# here.
+#
+# ---------------------------------------------------------------------------
+# Valve numbers are 0-based positions in the ESPHome `valves:` list
+# ---------------------------------------------------------------------------
+#   0 Front Garden / West Side   3 Back Garden
+#   1 Front Lawn                 4 Unknown 4
+#   2 Unknown 2                  5 Unknown 5
+
+
+# ---------------------------------------------------------------------------
+# The sequence itself
+# ---------------------------------------------------------------------------
+script:
+  water_gardens:
+    alias: Water the gardens
+    icon: mdi:flower
+    description: >-
+      Waters Front Garden / West Side then Back Garden, in that order, one zone
+      at a time.
+    # single: a second request while this is running is ignored rather than
+    # restarting the queue mid-water.
+    mode: single
+    max_exceeded: silent
+    sequence:
+      # Start from a clean queue. Without this, entries left over from an
+      # earlier group (or an aborted run) would be watered first.
+      - action: esphome.waternator_5000_clear_queue
+      - action: esphome.waternator_5000_queue_zone
+        data:
+          valve: 0        # Front Garden / West Side
+      - action: esphome.waternator_5000_queue_zone
+        data:
+          valve: 3        # Back Garden
+      - action: esphome.waternator_5000_start_queue
+
+
+# ---------------------------------------------------------------------------
+# A real on/off entity, so the group shows up in dashboards, automations,
+# scripts, Zigbee buttons and voice assistants.
+#
+# If you add this via the UI instead, the equivalent is
+# Settings > Devices & Services > Helpers > Template > Switch.
+# ---------------------------------------------------------------------------
+template:
+  - switch:
+      - name: Water Gardens
+        unique_id: water_gardens_group
+        icon: mdi:flower
+        # ON only while one of THIS group's zones is actually watering, so the
+        # switch reflects the group rather than all irrigation activity.
+        #
+        # Caveat: the controller leaves a short gap between zones while the
+        # master valve settles, so this can briefly read OFF mid-sequence.
+        state: >-
+          {{
+            is_state('switch.outside_waternator_5000_front_garden_west_side', 'on')
+            or is_state('switch.waternator_5000_back_garden', 'on')
+          }}
+        turn_on:
+          - action: script.turn_on
+            target:
+              entity_id: script.water_gardens
+        # Stop first, then clear. Clearing alone would empty the queue but
+        # leave the active zone running; stopping alone would leave stale
+        # queue entries for the next run to pick up.
+        turn_off:
+          - action: esphome.waternator_5000_stop_all
+          - action: esphome.waternator_5000_clear_queue
+
+
+# ---------------------------------------------------------------------------
+# Notes and gotchas
+# ---------------------------------------------------------------------------
+#
+# The card will say "Single zone" during a group run.
+#   `start_from_queue` forces auto-advance off, and the card only draws its
+#   queue list when auto-advance is on (src/irrigation-tile-card.js:297). So a
+#   group run is visually indistinguishable from tapping one valve: you get the
+#   running zone and countdown, but no "up next". The zones still water in
+#   sequence -- only the card's description of it is incomplete. Fixing this
+#   needs card support for queue-driven runs.
+#
+# Turning the group on while something else is already watering
+#   The queue is cleared and re-queued immediately, so it takes effect at the
+#   next valve transition rather than interrupting the current zone.
+#
+# Adding a zone to the group
+#   Append a `_queue_zone` step with that zone's valve number. Order of the
+#   steps is the order the zones water.
+#
+# A safe way to check the actions without watering
+#   Run just the clear_queue and queue_zone steps (comment out start_queue),
+#   confirm no errors in the log, then run clear_queue again to tidy up. This
+#   proves the actions exist and accept the payload, but NOT the zone-to-zone
+#   advance -- that only shows up on a real run.
